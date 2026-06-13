@@ -2,13 +2,11 @@
 
 This repository contains the core **Django REST Framework** backend for an enterprise-grade Video Streaming Platform. It serves as the primary orchestrator between client applications, object storage (S3/MinIO), and asynchronous transcoding pipelines (Celery/FFmpeg).
 
-It is explicitly engineered to handle high-concurrency environments, resist piracy, and protect backend infrastructure from heavy I/O loads.
+It handles high-concurrency and heavy-load environments, resists piracy, and protects backend infrastructure from heavy I/O loads.
 
 ---
 
 ## 🏗️ Core Architecture & Features
-
-This backend implements several advanced distributed system patterns to guarantee performance and security:
 
 1. **10GB S3 Multipart Uploads:** Bypasses Django's memory entirely. The API generates cryptographic pre-signed URLs for multi-part chunks.
 2. **Pre-Assembly S3 Audit:** Upon completion, Django uses the S3 paginator to verify the total byte size before stitching to prevent Denial-of-Wallet billing traps.
@@ -34,30 +32,29 @@ This backend implements several advanced distributed system patterns to guarante
 ## 🚀 Local Development Setup
 
 ### 1. Prerequisites
-Ensure you have Docker and Docker Compose installed.
+Have Docker and Docker Compose installed.
 
 ### 2. Environment Variables
-Create a `.env` file in the project root. (Never commit this file!)
 ```env
 DEBUG=True
 ALLOWED_HOSTS=*
 
 # Database
-DB_NAME=video_infra
-DB_USER=postgres
-DB_PASSWORD=your_secure_password
-DB_HOST=db
-DB_PORT=5432
+DB_NAME=your_db_name
+DB_USER=your_db_username
+DB_PASSWORD=your_db_password
+DB_HOST=your_db_host
+DB_PORT=your_db_port
 
 # Redis / Celery
-CELERY_BROKER_URL=redis://:redispassword@redis:6379/0
+CELERY_BROKER_URL=you_redis_broker_url
 
 # MinIO (AWS S3)
-AWS_ACCESS_KEY_ID=minioadmin
-AWS_SECRET_ACCESS_KEY=minioadminpassword
-AWS_STORAGE_BUCKET_NAME=video-infra
-AWS_S3_ENDPOINT_URL=http://minio:9000
-AWS_S3_REGION_NAME=us-east-1
+AWS_ACCESS_KEY_ID=your_aws_access_key_id
+AWS_SECRET_ACCESS_KEY=your_aws_secret_access_key
+AWS_STORAGE_BUCKET_NAME=your_s3_bucket_name
+AWS_S3_ENDPOINT_URL=your_s3_endpoint_url
+AWS_S3_REGION_NAME=your_s3_region_name
 
 # Security
 INTERNAL_WEBHOOK_SECRET=your_super_secret_string
@@ -71,13 +68,12 @@ docker-compose up -d --build
 ```
 
 ### 4. Database Migrations & Superuser
-Since the web container is running, execute commands inside it:
 ```bash
 docker-compose exec web pipenv run python manage.py migrate
 docker-compose exec web pipenv run python manage.py createsuperuser
 ```
 
-The API is now natively running at `http://127.0.0.1:8000/`.
+The API is natively running at `http://127.0.0.1:8000/`.
 
 ---
 
@@ -101,7 +97,3 @@ The API is now natively running at `http://127.0.0.1:8000/`.
 *   `POST /api/sessions/clear/`: Force-clear ZSET to recover from Ghost Sessions.
 *   `POST /api/progress/sync/`: Synchronous database flush for `sendBeacon` tab-close events.
 
----
-
-## 🔒 Security Notice
-Do not commit your `.env`, `.vscode/`, `__pycache__`, or any local `.sqlite3` databases. A `.gitignore` is included in this repository to prevent accidental credential leaks.
