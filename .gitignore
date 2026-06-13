@@ -1,0 +1,41 @@
+# Local Environment Secrets - CRITICAL! DO NOT PUSH!
+.env
+
+# Local Scratch Notes & Scripts
+vulns.txt
+drop_db.py
+*.pdf
+infrastructure_audit_report.md
+
+# Local Infrastructure Data
+postgres_data/
+minio_data/
+redis_data/
+docker-compose.override.yml
+
+# Python Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environments
+.venv/
+venv/
+env/
+
+# IDE Settings
+.vscode/
+.idea/
+
+# Django local artifacts
+db.sqlite3
+*.log
+
+# Static & Media Uploads (User Content)
+media/
+static/
+uploads/
+
+# OS generated files
+.DS_Store
+Thumbs.db

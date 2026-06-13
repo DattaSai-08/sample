@@ -1,0 +1,11 @@
+- `[x]` Database Updates
+  - `[x]` Add `presigned_urls_issued` field to `Video` model
+  - `[x]` Run `makemigrations` and `migrate`
+- `[x]` Quota Enforcement
+  - `[x]` Update `MultipartPresignAPIView` to use `transaction.atomic()`
+  - `[x]` Add `select_for_update()` lock
+  - `[x]` Enforce strict 1,000 URL limit per video
+- `[x]` Pre-Assembly Audit
+  - `[x]` Update `MultipartCompleteAPIView` to call `list_parts` before stitching
+  - `[x]` Sum the `Size` of all parts
+  - `[x]` Abort upload and wipe chunks if total size exceeds 10GB
