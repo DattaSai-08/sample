@@ -3,9 +3,11 @@
 
 # Local Scratch Notes & Scripts
 vulns.txt
+vulns.md
 drop_db.py
 *.pdf
 infrastructure_audit_report.md
+docs/
 
 # Local Infrastructure Data
 postgres_data/
