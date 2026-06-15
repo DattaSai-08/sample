@@ -1,0 +1,23 @@
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+django = "==6.0.6"
+djangorestframework = "*"
+djangorestframework-simplejwt = "*"
+psycopg2-binary = "*"
+celery = "*"
+redis = "*"
+python-dotenv = "*"
+boto3 = "*"
+django-cors-headers = "*"
+sentry-sdk = "*"
+cryptography = "*"
+gunicorn = "==26.0.0"
+
+[dev-packages]
+
+[requires]
+python_version = "3.13"
