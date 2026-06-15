@@ -1,21 +1,52 @@
+# Local Environments & Secrets
 .env
 .env.*
 !.env.example
+
+# Local Infrastructure Data
+postgres_data/
+minio_data/
+redis_data/
+docker-compose.override.yml
+
+# Python Cache & Build Artifacts
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+*$py.class
 *.egg-info/
 dist/
 build/
+
+# Virtual Environments
 .venv/
 venv/
-staticfiles/
-media/
+env/
+
+# Django, Celery & Local DB
 *.sqlite3
 db.sqlite3
+*.log
+celerybeat-schedule*
+
+# Static & Media Uploads
+staticfiles/
+static/
+media/
+uploads/
+
+# IDE & OS Files
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-celerybeat-schedule*
+.DS_Store
+Thumbs.db
+
+# Local Scratch Notes, Scripts & Docs
+vulns.txt
+vulns.md
+drop_db.py
+*.pdf
+infrastructure_audit_report.md
+docs/
