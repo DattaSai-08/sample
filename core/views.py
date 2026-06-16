@@ -5,6 +5,11 @@ import boto3
 from botocore.exceptions import ClientError
 from celery import current_app as celery_app
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+import json
+import base64
 from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -15,13 +20,47 @@ from django.conf import settings
 from django.shortcuts import get_object_or_404
 from django.http import HttpResponse
 from django.db import transaction
+from django.db.models import Q
 
 from .models import Video, UserProgress, Course, Enrollment
 from .serializers import VideoSerializer, VideoUpdateSerializer, UserProgressSerializer
 
-# Get raw redis client for advanced operations (ZSETs, Hashes)
-import redis
-redis_client = redis.from_url(getattr(settings, 'CELERY_BROKER_URL', 'redis://127.0.0.1:6379/0'))
+# Shared Redis client (F-016)
+from .redis_client import redis_client
+
+def generate_cloudfront_cookies(resource_url, key_pair_id, private_key_pem, expires_in_seconds=14400):
+    """
+    Generates CloudFront Signed Cookies (Policy, Signature, Key-Pair-Id).
+    """
+    expires_epoch = int(time.time()) + expires_in_seconds
+    
+    policy = {
+        "Statement": [
+            {
+                "Resource": resource_url,
+                "Condition": {
+                    "DateLessThan": {"AWS:EpochTime": expires_epoch}
+                }
+            }
+        ]
+    }
+    
+    policy_json = json.dumps(policy, separators=(',', ':'))
+    policy_base64 = base64.b64encode(policy_json.encode('utf-8')).replace(b'+', b'-').replace(b'=', b'_').replace(b'/', b'~').decode('utf-8')
+    
+    private_key = load_pem_private_key(private_key_pem.encode('utf-8'), password=None)
+    signature = private_key.sign(
+        policy_json.encode('utf-8'),
+        padding.PKCS1v15(),
+        hashes.SHA1()
+    )
+    signature_base64 = base64.b64encode(signature).replace(b'+', b'-').replace(b'=', b'_').replace(b'/', b'~').decode('utf-8')
+    
+    return {
+        "CloudFront-Policy": policy_base64,
+        "CloudFront-Signature": signature_base64,
+        "CloudFront-Key-Pair-Id": key_pair_id
+    }
 
 def get_s3_client():
     return boto3.client(
@@ -139,12 +178,14 @@ class MultipartPresignAPIView(APIView):
         urls = []
         try:
             with transaction.atomic():
-                video = Video.objects.select_for_update().get(id=pk, course__instructor=request.user)
+                video = Video.objects.select_for_update().get(id=pk)
+                if video.course.instructor != request.user and not request.user.is_staff:
+                    return Response(status=status.HTTP_403_FORBIDDEN)
                 
                 if video.status != 'pending':
                     return Response({"error": "Upload already completed"}, status=status.HTTP_400_BAD_REQUEST)
 
-                if video.presigned_urls_issued + len(part_numbers) > 1000:
+                if video.presigned_urls_issued + len(part_numbers) > 10000:
                     return Response({"error": "Quota exceeded. Too many URLs requested."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
                     
                 s3_client = get_s3_client()
@@ -192,7 +233,9 @@ class MultipartCompleteAPIView(APIView):
         try:
             with transaction.atomic():
                 # Lock row to prevent double-dispatch
-                video = Video.objects.select_for_update().get(id=pk, course__instructor=request.user)
+                video = Video.objects.select_for_update().get(id=pk)
+                if video.course.instructor != request.user and not request.user.is_staff:
+                    return Response(status=status.HTTP_403_FORBIDDEN)
                 
                 if video.status != 'pending':
                     return Response({"status": "already_queued"})
@@ -261,7 +304,9 @@ class MultipartAbortAPIView(APIView):
             return Response({"error": "upload_id required"}, status=status.HTTP_400_BAD_REQUEST)
             
         # Get pending video. Must be instructor.
-        video = get_object_or_404(Video, id=pk, course__instructor=request.user, status='pending')
+        video = get_object_or_404(Video, id=pk, status='pending')
+        if video.course.instructor != request.user and not request.user.is_staff:
+            return Response(status=status.HTTP_403_FORBIDDEN)
         
         s3_client = get_s3_client()
         try:
@@ -290,7 +335,9 @@ class ThumbnailInitiateAPIView(APIView):
     throttle_classes = [UserRateThrottle]
     
     def post(self, request, pk):
-        video = get_object_or_404(Video, id=pk, course__instructor=request.user)
+        video = get_object_or_404(Video, id=pk)
+        if video.course.instructor != request.user and not request.user.is_staff:
+            return Response(status=status.HTTP_403_FORBIDDEN)
         
         # S3 key for custom thumbnail
         s3_key = f"uploads/{video.id}/custom_thumbnail.jpg"
@@ -326,6 +373,8 @@ class VideoUpdateAPIView(generics.UpdateAPIView):
     queryset = Video.objects.all()
     
     def get_queryset(self):
+        if self.request.user.is_staff:
+            return Video.objects.all()
         return Video.objects.filter(course__instructor=self.request.user)
         
     def perform_update(self, serializer):
@@ -388,13 +437,45 @@ class VideoStreamAPIView(APIView):
         # Serve via CDN if configured by DevOps, otherwise fallback to raw S3 bucket
         base_url = f"https://{settings.AWS_S3_CUSTOM_DOMAIN}" if settings.AWS_S3_CUSTOM_DOMAIN else f"{settings.AWS_S3_ENDPOINT_URL}/{settings.AWS_STORAGE_BUCKET_NAME}"
 
-        return Response({
+        response_data = {
             "title": video.title,
             "manifest_url": f"{base_url}/{video.m3u8_path}",
             "watermark_text": request.user.email,
             "session_uuid": session_uuid,
             "resume_timestamp": resume_timestamp
-        })
+        }
+        
+        response = Response(response_data)
+        
+        # Attach CloudFront Signed Cookies if CDN keys are provided
+        if settings.AWS_S3_CUSTOM_DOMAIN and settings.CLOUDFRONT_KEY_PAIR_ID and settings.CLOUDFRONT_PRIVATE_KEY:
+            # We want to authorize access to the entire directory for this video (manifest + ts chunks)
+            # The m3u8_path looks like 'uploads/<uuid>/master.m3u8'
+            video_base_path = video.m3u8_path.rsplit('/', 1)[0]
+            resource_url = f"https://{settings.AWS_S3_CUSTOM_DOMAIN}/{video_base_path}/*"
+            
+            try:
+                cookies = generate_cloudfront_cookies(
+                    resource_url=resource_url,
+                    key_pair_id=settings.CLOUDFRONT_KEY_PAIR_ID,
+                    private_key_pem=settings.CLOUDFRONT_PRIVATE_KEY
+                )
+                
+                for cookie_name, cookie_value in cookies.items():
+                    response.set_cookie(
+                        key=cookie_name,
+                        value=cookie_value,
+                        httponly=True,
+                        secure=True,
+                        samesite='None'
+                    )
+            except Exception as e:
+                import sentry_sdk
+                sentry_sdk.capture_exception(e)
+                # Continue without cookies if key is malformed in dev, but log error
+                pass
+
+        return response
 
 class VideoKeyAPIView(APIView):
     """
@@ -440,8 +521,8 @@ class VideoListAPIView(generics.ListAPIView):
         
         # Filter out private and unlisted unless instructor
         return Video.objects.filter(
-            models.Q(course__instructor=user) | 
-            (models.Q(course_id__in=enrolled_course_ids) & models.Q(visibility='public'))
+            Q(course__instructor=user) | 
+            (Q(course_id__in=enrolled_course_ids) & Q(visibility='public'))
         ).distinct()
 
 class ClearSessionAPIView(APIView):
@@ -481,13 +562,14 @@ class ProgressUpdateAPIView(APIView):
             timestamp = 0.0
             
         zset_key = f"user_sessions:{request.user.id}"
+        now = int(time.time())
         
         # 1. Strict Heartbeat Validation
-        if not redis_client.zscore(zset_key, session_uuid):
+        score = redis_client.zscore(zset_key, session_uuid)
+        if score is None or score < now:
             return Response({"error": "Session terminated or transferred to another device."}, status=status.HTTP_403_FORBIDDEN)
             
         # 2. Renew Session TTL
-        now = int(time.time())
         expiration = now + 300
         redis_client.zadd(zset_key, {session_uuid: expiration})
         redis_client.expire(zset_key, 300)

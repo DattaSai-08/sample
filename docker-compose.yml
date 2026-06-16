@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   web:
     build:
@@ -10,8 +8,10 @@ services:
       - .:/app
     env_file:
       - .env
-    ports:
-      - "8000:8000"
+    # F-008: Django is only reachable through the Docker network (via Nginx).
+    # This prevents bypassing rate limiting and security headers.
+    expose:
+      - "8000"
     healthcheck:
       disable: true
     depends_on:
@@ -47,7 +47,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: celery_beat
-    command: celery -A config beat -l info
+    command: celery -A config beat -l info -s /tmp/celerybeat-schedule
     volumes:
       - .:/app
     env_file:
@@ -88,14 +88,16 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-    ports:
-      - "5432:5432"
+    # F-009: Expose only to Docker network. Use docker compose exec for direct DB access.
+    expose:
+      - "5432"
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
     container_name: redis_cache
-    command: redis-server --requirepass ${REDIS_PASSWORD:-redispassword} --maxmemory-policy volatile-ttl
+    # F-010: Added --maxmemory 256mb to prevent OOM kills.
+    command: redis-server --requirepass ${REDIS_PASSWORD:-redispassword} --maxmemory 256mb --maxmemory-policy volatile-ttl
     expose:
       - "6379"
     healthcheck:

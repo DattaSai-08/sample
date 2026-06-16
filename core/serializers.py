@@ -1,10 +1,10 @@
 from rest_framework import serializers
 from .models import Video, UserProgress
 
-import redis
 from django.conf import settings
 
-redis_client = redis.from_url(getattr(settings, 'CELERY_BROKER_URL', 'redis://127.0.0.1:6379/0'))
+# Shared Redis client (F-016)
+from .redis_client import redis_client
 
 class VideoSerializer(serializers.ModelSerializer):
     progress = serializers.SerializerMethodField()

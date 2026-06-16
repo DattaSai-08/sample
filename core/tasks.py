@@ -1,6 +1,5 @@
 from celery import shared_task
 from django.core.cache import cache
-import redis
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
@@ -11,8 +10,10 @@ import sentry_sdk
 
 from .models import Video, UserProgress
 
+# Shared Redis client (F-016)
+from .redis_client import redis_client
+
 User = get_user_model()
-redis_client = redis.from_url(getattr(settings, 'CELERY_BROKER_URL', 'redis://127.0.0.1:6379/0'))
 
 @shared_task
 def flush_video_progress_to_db():
@@ -22,7 +23,7 @@ def flush_video_progress_to_db():
     """
     try:
         # Use SCAN to safely iterate over progress keys in background task
-        cursor = '0'
+        cursor = 0  # F-018: Must be integer, not string
         progress_data = {}
     
         # Lua script for atomic read-and-delete to prevent race conditions
@@ -34,7 +35,7 @@ def flush_video_progress_to_db():
         return data
         """
         
-        while cursor != 0:
+        while True:
             cursor, keys = redis_client.scan(cursor=cursor, match='video_progress:*', count=100)
             for key in keys:
                 key_str = key.decode('utf-8')
@@ -58,6 +59,9 @@ def flush_video_progress_to_db():
                     if user_id not in progress_data:
                         progress_data[user_id] = {}
                     progress_data[user_id][video_id] = timestamp
+            
+            if cursor == 0:
+                break
                 
         # Bulk write to DB
         for user_id, videos in progress_data.items():
@@ -120,8 +124,9 @@ def purge_abandoned_videos():
         count = abandoned.count()
         if count > 0:
             for video in abandoned:
-                if video.s3_key:
-                    delete_s3_object.delay(video.s3_key)
+                # S3 Lifecycle rule handles the un-assembled multipart chunks, but we must delete the custom thumbnail
+                if video.custom_thumbnail_key:
+                    delete_s3_object.delay(video.custom_thumbnail_key)
             abandoned.delete()
         return f"Purged {count} abandoned video records"
     except Exception as e:

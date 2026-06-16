@@ -21,9 +21,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ['SECRET_KEY']
 INTERNAL_WEBHOOK_SECRET = os.environ['INTERNAL_WEBHOOK_SECRET']
 
-# Database Encryption Key (Fernet)
+# Database Encryption Key (Fernet) — validated at boot (F-015)
 from cryptography.fernet import Fernet
 DATABASE_ENCRYPTION_KEY = os.environ['DATABASE_ENCRYPTION_KEY']
+try:
+    Fernet(DATABASE_ENCRYPTION_KEY.encode())
+except Exception:
+    raise ValueError("DATABASE_ENCRYPTION_KEY is not a valid Fernet key. Generate one with: python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'")
 DEBUG = os.environ.get('DEBUG', 'False').lower() == 'true'
 ALLOWED_HOSTS = [h for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h]
 
@@ -49,6 +53,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -104,6 +109,8 @@ USE_TZ = True
 
 # Static files
 STATIC_URL = 'static/'
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
@@ -149,11 +156,11 @@ CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_TIME_LIMIT = 21600       # 6 hours hard kill
 CELERY_TASK_SOFT_TIME_LIMIT = 20000  # 5.5 hours soft timeout
 
-# Cache for Session Tracking
+# Cache for Session Tracking (F-013: uses Redis DB 1 to isolate from Celery broker on DB 0)
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',
-        'LOCATION': os.environ.get('CELERY_BROKER_URL', 'redis://:redispassword@127.0.0.1:6379/0'),
+        'LOCATION': os.environ.get('REDIS_CACHE_URL', 'redis://:redispassword@redis:6379/1'),
     }
 }
 
@@ -168,7 +175,21 @@ AWS_S3_SIGNATURE_VERSION = 's3v4'
 # Optional CDN Domain (e.g. CloudFront, Nginx Edge)
 AWS_S3_CUSTOM_DOMAIN = os.environ.get('AWS_S3_CUSTOM_DOMAIN', None)
 
-CORS_ALLOW_ALL_ORIGINS = True
+# CloudFront Signed Cookies Config
+CLOUDFRONT_KEY_PAIR_ID = os.environ.get('CLOUDFRONT_KEY_PAIR_ID', None)
+CLOUDFRONT_PRIVATE_KEY = os.environ.get('CLOUDFRONT_PRIVATE_KEY', None)
+if CLOUDFRONT_PRIVATE_KEY:
+    # Ensure proper multiline formatting if passed as a single line in Docker
+    CLOUDFRONT_PRIVATE_KEY = CLOUDFRONT_PRIVATE_KEY.replace('\\n', '\n')
+
+# F-012: Locked down CORS to known origins only.
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:3000",   # React dev server
+    "http://localhost:8080",   # Nginx gateway
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:8080",
+]
 
 # Celery Beat Schedule
 from celery.schedules import crontab
@@ -188,8 +209,9 @@ import sentry_sdk
 
 sentry_dsn = os.environ.get('SENTRY_DSN')
 if sentry_dsn:
+    # F-014: Reduced sampling in production to prevent latency spikes and billing overruns.
     sentry_sdk.init(
         dsn=sentry_dsn,
-        traces_sample_rate=1.0,
-        profiles_sample_rate=1.0,
+        traces_sample_rate=1.0 if DEBUG else 0.1,
+        profiles_sample_rate=1.0 if DEBUG else 0.1,
     )

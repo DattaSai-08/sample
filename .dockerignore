@@ -17,3 +17,5 @@ media
 *.md
 .vscode
 .idea
+celerybeat-schedule*
+celerybeat.pid

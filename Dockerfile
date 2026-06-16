@@ -19,12 +19,16 @@ RUN pip install --upgrade pip && pip install pipenv
 COPY Pipfile Pipfile.lock /app/
 RUN pipenv install --system --deploy
 
-
 # Copy project files
 COPY . /app/
 
 # Make entrypoint executable
 RUN chmod +x /app/entrypoint.sh
+
+# Create non-root user for security (F-006)
+# Prevents container escape attacks if RCE is achieved through Django.
+RUN addgroup --system django && adduser --system --home /home/django --ingroup django django
+USER django
 
 # Expose Django port
 EXPOSE 8000
